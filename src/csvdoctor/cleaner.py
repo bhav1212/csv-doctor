@@ -10,20 +10,33 @@ import pandas as pd
 GERMAN = re.compile(r"[+-]?(?:0|[1-9]\d*|[1-9]\d{0,2}(?:\.\d{3})+),\d+\Z")
 
 
-def load(data, name):
+def validate_size(data):
     if not data or len(data) > 20_000_000:
         raise ValueError("Choose a nonempty file under 20 MB.")
+
+
+def worksheet_names(data):
+    validate_size(data)
+    with pd.ExcelFile(io.BytesIO(data), engine="openpyxl") as workbook:
+        if not workbook.sheet_names:
+            raise ValueError("The workbook has no worksheets.")
+        return workbook.sheet_names
+
+
+def load(data, name, sheet=None):
+    validate_size(data)
     if name.lower().endswith(".xlsx"):
         frame = pd.read_excel(
             io.BytesIO(data),
             engine="openpyxl",
+            sheet_name=0 if sheet is None else sheet,
             dtype=str,
             keep_default_na=False,
             header=None,
             nrows=100002,
         )
         if frame.empty:
-            raise ValueError("The first worksheet is empty.")
+            raise ValueError("The selected worksheet is empty.")
         header = frame.iloc[0].tolist()
         frame = frame.iloc[1:].reset_index(drop=True)
     elif name.lower().endswith(".csv"):
@@ -91,6 +104,6 @@ def run_plan(plan):
     args = parser.parse_args()
     if args.input.resolve() == args.output.resolve() or args.output.exists():
         parser.error("Choose a new output file; never overwrite the input.")
-    clean(load(args.input.read_bytes(), args.input.name), plan).to_csv(
-        args.output, index=False
-    )
+    clean(
+        load(args.input.read_bytes(), args.input.name, plan.get("sheet")), plan
+    ).to_csv(args.output, index=False)
