@@ -1,4 +1,5 @@
 import io
+import json
 import subprocess
 import sys
 
@@ -62,3 +63,24 @@ def test_excel_and_malformed_inputs():
 def test_mixed_text_column_not_scheduled_for_numeric_conversion():
     df = load(b'price\n"1,25"\nask supplier\n', "price.csv")
     assert "price" not in profile(df)["numbers"]
+
+
+def test_finding_samples_use_positions_and_stay_out_of_report():
+    frame = load(EXAMPLE, "demo.csv")
+    frame.index = [9] * len(frame)
+    samples = []
+    report = profile(frame, samples=samples)
+    assert report == profile(frame)
+    found = {
+        item["issue"]: positions
+        for item, positions in zip(report["issues"], samples, strict=True)
+    }
+    assert found["duplicates"] == [2]
+    assert found["invalid or unsupported dates"] == [3]
+    assert found["missing"] == [4]
+    assert found["possible outliers"] == [5]
+    assert all(
+        len(rows) == min(issue["count"], 5)
+        for issue, rows in zip(report["issues"], samples, strict=True)
+    )
+    assert "2025-02-31" not in json.dumps(report)

@@ -19,17 +19,31 @@ if st.button("Profile file" if file else "Run example", type="primary"):
         frame = (
             load(file.getvalue(), file.name) if file else load(EXAMPLE, "sample.csv")
         )
-        st.session_state["profiled"] = (frame, profile(frame))
+        samples = []
+        st.session_state["profiled"] = (frame, profile(frame, samples=samples), samples)
     except (csv.Error, ValueError, OSError, BadZipFile) as exc:
         st.error(str(exc))
 if "profiled" in st.session_state:
-    frame, report = st.session_state["profiled"]
+    frame, report, samples = st.session_state["profiled"]
     st.subheader("Findings to review")
     st.caption(
         f"{len(frame)} rows, {len(frame.columns)} columns. Nothing is changed by default."
     )
     if report["issues"]:
         st.dataframe(report["issues"], hide_index=True)
+        selected = st.selectbox(
+            "Preview affected rows for a finding",
+            range(len(samples)),
+            index=None,
+            format_func=lambda i: (
+                f"{report['issues'][i]['column']} / {report['issues'][i]['issue']}"
+            ),
+        )
+        if selected is not None:
+            st.caption(
+                "First five matches at most. These samples stay out of the JSON report."
+            )
+            st.dataframe(frame.iloc[samples[selected]])
     else:
         st.info("No supported issue detected. This is not a guarantee of data quality.")
     selection = st.multiselect("Apply these transformations", CHOICES)

@@ -19,24 +19,28 @@ EXAMPLE = b"""item;category;price;delivery_date;weight;count
 CHOICES = ("trim", "categories", "numbers", "duplicates")
 
 
-def profile(frame):
+def profile(frame, *, samples=None):
+    """Optionally collect up to five row positions per finding outside the report."""
+    frame = frame.reset_index(drop=True)
     issues = []
     groups = {}
     numbers = []
 
-    def add(col, kind, level, count, detail):
+    def add(col, kind, level, positions, detail):
+        if samples is not None:
+            samples.append(positions[:5].tolist())
         issues.append(
             dict(
                 column=col,
                 issue=kind,
                 severity=level,
-                count=int(count),
+                count=len(positions),
                 explanation=detail,
             )
         )
 
-    dup = int(frame.duplicated().sum())
-    if dup:
+    dup = frame.index[frame.duplicated()]
+    if len(dup):
         add(
             "(rows)",
             "duplicates",
@@ -48,8 +52,8 @@ def profile(frame):
         values = frame[col]
         stripped = values.str.strip()
         non = stripped[stripped != ""]
-        missing = (stripped == "").sum()
-        if missing:
+        missing = frame.index[stripped == ""]
+        if len(missing):
             add(
                 col,
                 "missing",
@@ -57,8 +61,8 @@ def profile(frame):
                 missing,
                 "Blank cells; no values will be invented.",
             )
-        whitespace = (values != stripped).sum()
-        if whitespace:
+        whitespace = frame.index[values != stripped]
+        if len(whitespace):
             add(
                 col,
                 "whitespace",
@@ -74,7 +78,7 @@ def profile(frame):
                 col,
                 "German number format",
                 "review",
-                parsed.sum(),
+                non.index[parsed],
                 "Comma decimals and optional thousands dots; conversion is opt-in.",
             )
             if (parsed | non.str.fullmatch(r"[+-]?(?:0|[1-9]\d*)")).all():
@@ -96,13 +100,13 @@ def profile(frame):
                 col,
                 "category variants",
                 "review",
-                values.isin(variants).sum(),
+                values.index[values.isin(variants)],
                 "Labels differ only in case or surrounding whitespace; confirm they mean the same thing.",
             )
         dates = non.str.fullmatch(r"\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.\d{4}")
         if dates.mean() >= 0.5 or re.search(r"date|datum", col, re.I):
-            bad = 0
-            for value in non:
+            bad = []
+            for position, value in non.items():
                 for fmt in ("%Y-%m-%d", "%d.%m.%Y"):
                     try:
                         datetime.strptime(value, fmt)
@@ -110,13 +114,13 @@ def profile(frame):
                     except ValueError:
                         continue
                 else:
-                    bad += 1
+                    bad.append(position)
             if bad:
                 add(
                     col,
                     "invalid or unsupported dates",
                     "warning",
-                    bad,
+                    pd.Index(bad),
                     "Expected a real ISO date or German day.month.year; left unchanged.",
                 )
         units = (
@@ -131,7 +135,7 @@ def profile(frame):
                 col,
                 "mixed units",
                 "warning",
-                len(units),
+                units.index,
                 "Multiple unit labels: "
                 + ", ".join(sorted(units.unique()))
                 + ". No conversion is assumed.",
@@ -149,13 +153,15 @@ def profile(frame):
         if len(numeric) >= 5 and numeric.notna().all():
             q1, q3 = numeric.quantile([0.25, 0.75])
             span = q3 - q1
-            count = ((numeric < q1 - 1.5 * span) | (numeric > q3 + 1.5 * span)).sum()
-            if count:
+            outliers = numeric.index[
+                (numeric < q1 - 1.5 * span) | (numeric > q3 + 1.5 * span)
+            ]
+            if len(outliers):
                 add(
                     col,
                     "possible outliers",
                     "review",
-                    count,
+                    outliers,
                     "Outside the 1.5 IQR fences. These are review hints, not rows to delete.",
                 )
     return {
